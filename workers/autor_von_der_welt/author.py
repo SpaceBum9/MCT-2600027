@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """
-Autor von der Welt — themed RSS → Gemini briefing → MCT ATM envelope → public page.
+Autor von der Welt — themed RSS → Gemini briefing → MCT ATM envelope → log (and optional Sheet worker).
 Secrets and the web-app URL stay in the environment. Never committed.
 
-2026-11-28: each run publishes the briefing on the Welt-Signal page
-(date in Europe/Berlin, text, watermark / trace id, source headlines with links).
-Publishing authenticates with the workflow's OIDC identity token; no shared secret is stored.
-
 2026-11-28 (evening): the briefing is about violence against women and femicides
-(Germany/DACH first, then major international reports).
+(Germany/DACH first, then major international reports). The text is written to the
+workflow log. It is not published to a public website.
 """
 
 from __future__ import annotations
@@ -28,8 +25,6 @@ import requests
 
 NODE = os.getenv("MCT_NODE", "AUTOR_VON_DER_WELT")
 MODEL = os.getenv("MCT_GEMINI_MODEL", "gemini-2.5-flash")
-PUBLISH_URL = os.getenv("WELT_SIGNAL_PUBLISH_URL", "https://bilo2026.com/welt-signal/ingest")
-PUBLISH_AUDIENCE = os.getenv("WELT_SIGNAL_AUDIENCE", "https://bilo2026.com/welt-signal")
 TITLE = "Welt-Signal: Gewalt gegen Frauen"
 SUPPORT_LINE = (
     "Hilfetelefon Gewalt gegen Frauen 116 016 "
@@ -45,7 +40,7 @@ DEFAULT_QUERIES = (
     'femicide OR "violence against women" OR "gender-based violence"',
 )
 TIME_WINDOWS = ("1d", "2d", "7d", "")  # empty = no when: limiter
-feedparser.USER_AGENT = "Welt-Signal/1.0 (+https://bilo2026.com/welt-signal)"
+feedparser.USER_AGENT = "Welt-Signal/1.0"
 
 # Kept as a documented default for MCT_RSS_URL. An explicit env value still
 # overrides the query list and is fetched first; if it is empty, the queries run.
@@ -283,52 +278,6 @@ def dispatch_to_workspace(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def publish_public(payload: dict[str, Any], entries: list[dict[str, str]]) -> dict[str, Any]:
-    """POST the briefing to the public Welt-Signal page. Token is never printed."""
-    if os.getenv("WELT_SIGNAL_PUBLISH", "1") == "0":
-        return {"status": "skipped", "reason": "disabled"}
-    req_url = os.getenv("ACTIONS_ID_TOKEN_REQUEST_URL", "").strip()
-    req_tok = os.getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "").strip()
-    if not req_tok or not req_url:
-        return {"status": "skipped", "reason": "no_oidc"}
-
-    idr = requests.get(
-        f"{req_url}&audience={quote(PUBLISH_AUDIENCE, safe='')}",
-        headers={"Authorization": f"Bearer {req_tok}"},
-        timeout=20,
-    )
-    idr.raise_for_status()
-    id_token = idr.json()["value"]
-
-    body = {
-        "date": berlin_date(),
-        "title": payload["title"],
-        "text": payload["content"],
-        "watermark": payload["watermark"],
-        "trace_id": payload["trace_id"],
-        "grade": payload["grade"],
-        "generated_at": payload["utc"],
-        "model": MODEL,
-        "focus": FOCUS,
-        "sources": entries,
-    }
-    res = requests.post(
-        PUBLISH_URL,
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json; charset=utf-8",
-            "Authorization": f"Bearer {id_token}",
-        },
-        timeout=30,
-    )
-    try:
-        parsed: Any = res.json()
-    except ValueError:
-        parsed = res.text[:300]
-    ok = 200 <= res.status_code < 300
-    return {"status": "SUCCESS" if ok else "ERROR", "http_status": res.status_code, "body": parsed}
-
-
 def main() -> int:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -355,11 +304,7 @@ def main() -> int:
     result = dispatch_to_workspace(payload)
     print("Google Workspace Sync Result:", json.dumps(result, ensure_ascii=False))
 
-    print("Publishing to the public Welt-Signal page...")
-    public = publish_public(payload, entries)
-    print("Welt-Signal page result:", json.dumps(public, ensure_ascii=False))
-
-    ok = result.get("status") in {"SUCCESS", "skipped"} and public.get("status") in {"SUCCESS", "skipped"}
+    ok = result.get("status") in {"SUCCESS", "skipped"}
     return 0 if ok else 1
 
 

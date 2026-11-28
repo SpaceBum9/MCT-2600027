@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write   # identity token used to publish the briefing; no stored secret
 
 jobs:
   brief:
